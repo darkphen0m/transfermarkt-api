@@ -3,23 +3,53 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit or tag to verify
+        required: false
+        default: ""
+        type: string
 
 jobs:
   check:
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v4
-      - name: ruff
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          version: "0.12.23"
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: uv sync --frozen --extra server
+      - name: ruff check
+        run: uv run --extra server ruff check .
+      - name: ruff format
+        run: uv run --extra server ruff format --check .
+      - name: pytest
+        run: uv run --extra server pytest
+      - name: SDK and public consumer types
+        run: uv run --extra server pyright transfermarkt_api examples/sdk_types.py
+      - name: Build wheel and sdist
+        run: uv build
+      - name: Check core-only wheel outside the checkout
+        shell: bash
         run: |
-          pip install ruff
-          ruff check .
-      - name: black
+          uv venv "$RUNNER_TEMP/sdk-core"
+          uv pip install --python "$RUNNER_TEMP/sdk-core/bin/python" dist/*.whl
+          cp scripts/check_distribution.py "$RUNNER_TEMP/check_distribution.py"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/sdk-core/bin/python" check_distribution.py
+      - name: Rebuild wheel from sdist
+        shell: bash
         run: |
-          pip install black
-          black --check .
-      - name: interrogate
-        run: |
-          pip install interrogate
-          interrogate app/services -vv
+          mkdir -p "$RUNNER_TEMP/sdk-sdist"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdk-sdist"
+          sources=("$RUNNER_TEMP/sdk-sdist"/*)
+          uv build --wheel "${sources[0]}" --out-dir "$RUNNER_TEMP/rebuilt"
