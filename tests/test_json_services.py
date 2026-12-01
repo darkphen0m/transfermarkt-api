@@ -329,6 +329,34 @@ def test_squad_role_comes_from_selected_season(
     assert [(p["shirtNumber"], p["isCaptain"]) for p in players] == [(8, True), (0, False), (None, None)]
 
 
+def test_current_squad_with_additional_members_keeps_current_fields(
+    synthetic_client: tuple[TestClient, dict],
+) -> None:
+    """Additional members (e.g. youth players) do not turn the current squad into a past season."""
+    client, routes = synthetic_client
+    routes["/club/1/squad"] = {
+        "squad": [{"playerId": "10", "type": "current"}, {"playerId": "11", "type": "additional"}],
+    }
+    routes["/players"] = [
+        {
+            "id": player_id,
+            "name": f"Player {player_id}",
+            "lifeDates": {"dateOfBirth": "2003-08-08", "age": 23},
+            "attributes": {"contractUntil": "2029-06-30"},
+            "marketValueDetails": {"current": {"value": 12000000, "currency": "EUR"}},
+            "clubAssignments": [{"type": "current", "clubId": "1", "start": "2025-01-27"}],
+        }
+        for player_id in ("10", "11")
+    ]
+
+    players = client.get("/clubs/1/players").json()["players"]
+
+    assert [(p["age"], p["contract"], p["marketValue"], p["joinedOn"]) for p in players] == [
+        (23, "2029-06-30", 12000000, "2025-01-27"),
+    ] * 2
+    assert all(p["currentClub"] is None for p in players)
+
+
 @pytest.mark.parametrize("path", ["/players/0/achievements", "/clubs/0/achievements", "/coaches/0/profile"])
 def test_unknown_ids_are_404(client: TestClient, path: str) -> None:
     """Unknown IDs answer 404 on routes that return empty data upstream."""

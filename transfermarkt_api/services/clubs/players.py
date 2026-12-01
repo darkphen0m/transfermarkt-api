@@ -11,6 +11,9 @@ from transfermarkt_api.tfmkt.reference import (
     nationality_ids,
 )
 
+# Squad member types upstream uses for the current squad; past seasons list "historical" members.
+CURRENT_SQUAD_TYPES = {"current", "additional"}
+
 
 async def get_club_players(tfmkt: TfmktClient, club_id: str, season_id: Optional[str] = None) -> dict:
     """
@@ -24,7 +27,9 @@ async def get_club_players(tfmkt: TfmktClient, club_id: str, season_id: Optional
     squad, reference = await gather(tfmkt.club_squad(club_id, season_id), get_reference(tfmkt))
     members = squad.get("squad") or []
     player_ids = [str(m["playerId"]) for m in members]
-    is_current = all(m.get("type") == "current" for m in members)
+    # A current squad also lists "additional" members (e.g. youth players registered with the first team). They must
+    # not turn the whole squad into a past season, which would null age, contract and market value for every player.
+    is_current = all(m.get("type") in CURRENT_SQUAD_TYPES for m in members)
 
     players, histories = await gather(
         tfmkt.players(player_ids),
